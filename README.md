@@ -1,4 +1,4 @@
-# SWE 307 Big Data – Project 4: RAG-AI Platform with Vector DB
+ # SWE 307 Big Data – Project 4: RAG-AI Platform with Vector DB
 
 A Retrieval-Augmented Generation (RAG) system that answers questions about the
 **Sakarya University Associate and Undergraduate Education, Teaching and Examination Regulation**
