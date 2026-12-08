@@ -25,10 +25,34 @@ def retrieve(question: str):
     return r["ids"][0], r["documents"][0], r["metadatas"][0], r["distances"][0]
 
 
-def madde_no(text: str) -> str:
-    # Chunk metninde "MADDE 21 -" gibi bir madde başlığı varsa onu bul
-    m = re.search(r"(?:(?:GEÇİCİ|Geçici)\s+)?(?:MADDE|Madde)\s+\d+(?=\s*-)", text)
-    return m.group(0) if m else "madde no yok (maddenin devamı)"
+ARTICLE_RE = re.compile(r"(?:(?:GEÇİCİ|Geçici)\s+)?(?:MADDE|Madde)\s+\d+(?=\s*-)")
+
+
+def onceki_madde(chunk_id: str):
+    """Madde başlığı olmayan chunk için, kendinden önceki chunk'larda en son görülen maddeyi bul."""
+    n = int(chunk_id.split("_")[1])
+    for k in range(1, 6):
+        if n - k < 0:
+            break
+        prev = collection.get(ids=[f"chunk_{n - k}"])["documents"]
+        found = ARTICLE_RE.findall(prev[0]) if prev else []
+        if found:
+            return found[-1]
+    return None
+
+
+def madde_no(chunk_id: str, text: str) -> str:
+    lines = text.lstrip().split("\n")
+    while lines and lines[0].startswith("#") and not ARTICLE_RE.search(lines[0]):
+        lines.pop(0)                         # madde başlığı olmayan baştaki başlık satırlarını at
+    body = "\n".join(lines).lstrip()
+    found = list(dict.fromkeys(ARTICLE_RE.findall(body)))
+    first = ARTICLE_RE.search(body)
+    if first and first.start() < 60:        # chunk bir madde başlığıyla başlıyor
+        return ", ".join(found)
+    prev = onceki_madde(chunk_id)           # chunk maddenin ortasından başlıyor
+    labels = ([f"{prev} (devamı)"] if prev else []) + found
+    return ", ".join(labels) if labels else "madde no bulunamadı"
 
 
 def generate(question: str, docs: list[str]) -> str:
@@ -70,8 +94,8 @@ if __name__ == "__main__":
     if "bilmiyorum" in answer.lower():
         print("\n(Kaynak gösterilmedi: cevap yönetmelikte bulunamadı.)")
     else:
-        print(f"\nReferans (en yakın eşleşme): {madde_no(docs[0])}")
+        print(f"\nReferans (en yakın eşleşme): {madde_no(ids[0], docs[0])}")
         print("\n--- Kaynaklar ---")
         for i in range(len(docs)):
-            print(f"[{i + 1}] {madde_no(docs[i])} | {metas[i].get('baslik', '')[:70]}")
+            print(f"[{i + 1}] {madde_no(ids[i], docs[i])} | {metas[i].get('baslik', '')[:70]}")
             print(f"    Dosya: {SOURCE_FILE} | Parça: {ids[i]} | Mesafe: {dists[i]:.3f}")
