@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 import chromadb
 import ollama
@@ -12,6 +13,9 @@ COLLECTION = "sau_yonetmelik"
 EMBED_MODEL = "qwen3-embedding"
 MIN_LEN = 100
 
+if not MD_PATH.exists():
+    sys.exit("HATA: Markdown yok. Önce çalıştırın: python 01_convert.py")
+
 # --- Chunking (02_chunk.py ile aynı) ---
 text = MD_PATH.read_text(encoding="utf-8")
 header_docs = MarkdownHeaderTextSplitter(
@@ -25,7 +29,10 @@ print(f"Chunk sayısı: {len(chunks)}")
 
 # --- Embedding (qwen3-embedding, Ollama üzerinden) ---
 documents = [c.page_content for c in chunks]
-response = ollama.embed(model=EMBED_MODEL, input=documents)
+try:
+    response = ollama.embed(model=EMBED_MODEL, input=documents)
+except ConnectionError:
+    sys.exit("HATA: Ollama kapalı. Önce çalıştırın: brew services start ollama")
 embeddings = response["embeddings"]
 print(f"Vektör sayısı: {len(embeddings)}, boyut: {len(embeddings[0])}")
 

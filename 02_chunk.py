@@ -5,6 +5,8 @@ from langchain_text_splitters import (
 )
 
 MD_PATH = Path("markdown/sau_yonetmelik.md")
+if not MD_PATH.exists():
+    raise SystemExit("HATA: Markdown yok. Önce çalıştırın: python 01_convert.py")
 markdown_text = MD_PATH.read_text(encoding="utf-8")
 
 # 1) Markdown başlıklarına göre böl (başlık metadata'ya da yazılır)
