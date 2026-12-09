@@ -25,7 +25,8 @@ def retrieve(question: str):
     return r["ids"][0], r["documents"][0], r["metadatas"][0], r["distances"][0]
 
 
-ARTICLE_RE = re.compile(r"(?:(?:GEÇİCİ|Geçici)\s+)?(?:MADDE|Madde)\s+\d+(?=\s*-)")
+# "MADDE 21 -", "MADDE 1 –", "MADDE 8-" gibi madde başlıkları (tire, uzun tire, boşluksuz)
+ARTICLE_RE = re.compile(r"(?:(?:GEÇİCİ|Geçici)\s+)?(?:MADDE|Madde)\s+\d+(?=\s*[-–—])")
 
 
 def onceki_madde(chunk_id: str):
@@ -55,25 +56,67 @@ def madde_no(chunk_id: str, text: str) -> str:
     return ", ".join(labels) if labels else "madde no bulunamadı"
 
 
+# --- Terim doğrulama -------------------------------------------------------
+# Vektör araması "3 ders sınavı" gibi metinde olmayan bir kavramı en yakın kavrama
+# ("tek ders sınavı") eşler ve küçük model bunu uydurarak cevaplar. Bunu önlemek için:
+# soruda "sayı + kelime" kalıbı (örn. "3 ders") varsa, bu kalıp getirilen metinlerde de
+# geçmek zorundadır (3 = üç, "dört (4) yıllık" gibi yazımlar da kabul edilir).
+NUM_WORDS = {"2": "iki", "3": "üç", "4": "dört", "5": "beş", "6": "altı", "7": "yedi", "8": "sekiz", "9": "dokuz"}
+WORD_NUMS = {v: k for k, v in NUM_WORDS.items()}
+
+
+def tr_lower(s: str) -> str:
+    return s.replace("İ", "i").replace("I", "ı").lower()
+
+
+def terim_dogrula(question: str, docs: list[str]):
+    """Soruda metinde geçmeyen 'sayı + kelime' kalıbı varsa onu döndürür, yoksa None."""
+    q = tr_lower(question)
+    text = re.sub(r"\s+", " ", tr_lower(" ".join(docs)))
+    pairs = re.findall(r"(?<![\w.,])(\d+|iki|üç|dört|beş|altı|yedi|sekiz|dokuz)\s+([a-zçğıöşü]{3,})", q)
+    for num, word in pairs:
+        forms = {num, NUM_WORDS.get(num, num), WORD_NUMS.get(num, num)}
+        stem = re.escape(word[:4])
+        if not any(re.search(rf"(?<![\w.,(]){re.escape(f)}(?:\s*\(\w+\))?\s+{stem}", text) for f in forms):
+            return f"{num} {word}"
+    return None
+
+
+def en_uygun_kaynak(answer: str, docs: list[str]) -> int:
+    """Cevaptaki (5+ harfli) kelimelerin hangi chunk'ta en çok geçtiğini bulur (eşitlikte ilk chunk)."""
+    words = set(re.findall(r"\w{5,}", tr_lower(answer)))
+    if not words:
+        return 0
+    texts = [tr_lower(d) for d in docs]
+    scores = [sum(1 for w in words if w in t) for t in texts]
+    return scores.index(max(scores))
+
+
 def generate(question: str, docs: list[str]) -> str:
-    context = "\n\n".join(
-        f"[Metin {i + 1}]\n{d}" for i, d in enumerate(docs)
-    )
+    context = "\n\n---\n\n".join(docs)
     prompt = (
-        "Sen bir üniversite yönetmeliği asistanısın. Aşağıdaki metinler, "
-        "soruyla en alakalıdan başlayarak sıralanmıştır (Metin 1 en alakalıdır).\n"
+        "Sen bir üniversite yönetmeliği asistanısın. Aşağıdaki metinler soruyla "
+        "en alakalıdan başlayarak sıralanmıştır (ilk metin en alakalıdır).\n"
         "Kurallar:\n"
-        "- Sadece soruyla doğrudan ilgili maddeyi kullan, diğer maddeleri yok say.\n"
+        "- Sadece verilen metinlere dayanarak kısa ve net Türkçe cevap ver.\n"
+        "- Sadece soruyla doğrudan ilgili maddeyi kullan.\n"
         "- Sayıları ve şartları metindeki gibi aynen aktar.\n"
-        "- Cevabı kısa ve net Türkçe yaz.\n"
-        f"- Cevap metinlerde yoksa veya emin değilsen sadece '{NOT_FOUND}' yaz.\n\n"
-        f"{context}\n\n"
-        f"SORU: {question}\n\nCEVAP:"
+        f"- Cevap metinlerde açıkça yazmıyorsa sadece '{NOT_FOUND}' yaz.\n\n"
+        f"METİNLER:\n{context}\n\n"
+        f"SORU: {question}\n\n"
+        "Hatırlatma: Soruda geçen kavram metinlerde aynen geçmiyorsa, benzer başka bir "
+        f"kavramla cevaplama; sadece '{NOT_FOUND}' yaz.\n"
+        "CEVAP:"
     )
     resp = ollama.chat(
         model=LLM_MODEL,
         messages=[{"role": "user", "content": prompt}],
-        options={"temperature": 0.1},
+        options={
+            "temperature": 0.1,
+            "num_ctx": 8192,        # bağlam penceresi: 3 chunk + prompt sığsın
+            "num_predict": 400,     # cevap uzunluğu sınırı (sonsuz döngüyü keser)
+            "repeat_penalty": 1.1,  # tekrarı cezalandırır
+        },
     )
     return resp["message"]["content"]
 
@@ -84,18 +127,21 @@ if __name__ == "__main__":
 
     try:
         ids, docs, metas, dists = retrieve(q)
-        answer = generate(q, docs).strip()
+        eksik = terim_dogrula(q, docs)
+        answer = NOT_FOUND if eksik else generate(q, docs).strip()
     except ConnectionError:
         sys.exit("HATA: Ollama kapalı. Önce çalıştırın: brew services start ollama")
 
     print("\n--- Cevap ---")
     print(answer)
 
-    if "bilmiyorum" in answer.lower():
+    if eksik:
+        print(f"\n(Kaynak gösterilmedi: sorudaki '{eksik}' ifadesi getirilen metinlerde geçmiyor, LLM çağrılmadı.)")
+    elif "bilmiyorum" in answer.lower():
         print("\n(Kaynak gösterilmedi: cevap yönetmelikte bulunamadı.)")
     else:
-        print(f"\nReferans (en yakın eşleşme): {madde_no(ids[0], docs[0])}")
+        best = en_uygun_kaynak(answer, docs)
+        print(f"\nReferans (cevabın en çok eşleştiği metin): {madde_no(ids[best], docs[best])}")
         print("\n--- Kaynaklar ---")
         for i in range(len(docs)):
             print(f"[{i + 1}] {madde_no(ids[i], docs[i])} | {metas[i].get('baslik', '')[:70]}")
-            print(f"    Dosya: {SOURCE_FILE} | Parça: {ids[i]} | Mesafe: {dists[i]:.3f}")
