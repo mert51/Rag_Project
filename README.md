@@ -1,8 +1,9 @@
- # SWE 307 Big Data – Project 4: RAG-AI Platform with Vector DB
+# SWE 307 Big Data – Project 4: RAG-AI Platform with Vector DB
 
 A Retrieval-Augmented Generation (RAG) system that answers questions about the
-**Sakarya University Associate and Undergraduate Education, Teaching and Examination Regulation**
-(`SAU-EğitimÖğretimYönetmeliği.pdf`) using only local, open-source tools.
+**Sakarya University Associate and Undergraduate Education, Teaching and Examination Regulation –
+Implementation Principles (Uygulama Esasları)**, a 17-page PDF
+(`SAU-EğitimÖğretimYönetmeliği.pdf`), using only local, open-source tools.
 
 > **Due date:** 10.12.2026 (Thursday), in class.
 
@@ -27,7 +28,7 @@ This is exactly the architecture in **Figure 1** of the project description.
 
 | # | Requirement (from project description) | Our implementation | File |
 |---|---|---|---|
-| 1 | Use `SAU-EğitimÖğretimYönetmeliği.pdf` | Downloaded and stored as `pdfs/sau_yonetmelik.pdf` (12 pages) | `pdfs/` |
+| 1 | Use `SAU-EğitimÖğretimYönetmeliği.pdf` | Downloaded and stored as `pdfs/sau_yonetmelik.pdf` (17 pages) | `pdfs/` |
 | 2 | Conversion: **Docling** (IBM), PDF → Markdown | `DocumentConverter` → `export_to_markdown()` | `01_convert.py` |
 | 3 | Chunking: **LangChain** or LlamaIndex | LangChain `MarkdownHeaderTextSplitter` + `RecursiveCharacterTextSplitter` | `02_chunk.py` |
 | 4 | Embedding: **qwen3-embedding** | `ollama.embed(model="qwen3-embedding")` for chunks **and** queries | `03_ingest.py`, `04_query.py` |
@@ -52,11 +53,11 @@ INGESTION  (run once)
         ▼
  ┌──────────────┐   markdown/sau_yonetmelik.md   ┌──────────────┐
  │ 01_convert.py│ ─────────────────────────────▶ │ 02_chunk.py  │
- │  (Docling)   │         (42,111 chars)         │ (LangChain)  │
+ │  (Docling)   │           (Markdown)           │ (LangChain)  │
  └──────────────┘                                └──────┬───────┘
-                                                        │ 71 chunks
+                                                        │ 88 chunks
                                                         ▼
-                                                 ┌──────────────┐   71 vectors    ┌────────────┐
+                                                 ┌──────────────┐   88 vectors    ┌────────────┐
                                                  │ 03_ingest.py │ ──────────────▶ │  ChromaDB  │
                                                  │ qwen3-embed. │   (4096 dims)   │ chroma_db/ │
                                                  └──────────────┘                 └─────┬──────┘
@@ -79,12 +80,12 @@ QUERY  (run for every question)                                                 
 
 ```
 rag-project/
-├── venv/                         Python 3.11 virtual environment
 ├── pdfs/
 │   └── sau_yonetmelik.pdf        INPUT  (Figure 1: "PDF Files")
 ├── markdown/
 │   └── sau_yonetmelik.md         OUTPUT of 01 / INPUT of 02 and 03
 ├── chroma_db/                    OUTPUT of 03 / INPUT of 04 (the vector database on disk)
+├── environment.yml               Conda environment definition (Python 3.11 + 4 pip packages)
 ├── 01_convert.py                 Block "Conversion"
 ├── 02_chunk.py                   Block "Chunking" (inspection / tuning of the chunker)
 ├── 03_ingest.py                  Blocks "Embedding" + "Vectorization & ingestion"
@@ -105,10 +106,22 @@ brew services start ollama
 ollama pull llama3.2
 ollama pull qwen3-embedding
 
-# 2) Python environment (Python 3.11; 3.15 is too new for Docling/ChromaDB)
+# 2) Conda environment (Python 3.11; the newest Python 3.14/3.15 is too new for Docling/ChromaDB)
+#    --- Option A (fastest): build it from environment.yml ---
+#    conda env create -f environment.yml
+#    conda activate rag-project
+#    (then skip to Section 6)
+#
+#    --- Option B: step by step ---
+brew install --cask miniconda
+conda init zsh                      # then close and re-open the terminal
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
+conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
+conda create -n rag-project python=3.11 -y
+conda activate rag-project
+
+# 3) Python packages (installed with pip inside the conda environment)
 cd ~/Desktop/BIG_DATA/rag-project
-/opt/homebrew/bin/python3.11 -m venv venv
-source venv/bin/activate
 pip install docling langchain-text-splitters chromadb ollama
 ```
 
@@ -124,7 +137,7 @@ python -c "import docling, chromadb, ollama, langchain_text_splitters; print('OK
 
 ```bash
 cd ~/Desktop/BIG_DATA/rag-project
-source venv/bin/activate
+conda activate rag-project          # prompt must show (rag-project)
 
 python 01_convert.py                          # PDF  → Markdown
 python 02_chunk.py                            # Markdown → chunks (inspection)
@@ -164,8 +177,9 @@ head -40 markdown/sau_yonetmelik.md               # headings (##) and MADDE line
 grep -c "MADDE" markdown/sau_yonetmelik.md        # number of lines mentioning an article
 ```
 
-Our result: 42,111 characters; Turkish characters intact; `## Amaç ve kapsam`,
-`MADDE 1 - (1) ...` structure preserved.
+Our result: Turkish characters intact; `##` headings (e.g. `## Tek ders sınavı`) and the
+`MADDE n – (1) ...` structure are preserved. Note: this PDF writes article headings with an
+en dash (`–`), some with a plain hyphen, so the article regex accepts `-`, `–` and `—`.
 
 **Known imperfection:** Docling sometimes marks a normal line as a heading
 (e.g. `## MADDE 3 - (1) Bu Yönetmelikte yer alan;`). It does not hurt answers, because the text
@@ -211,11 +225,11 @@ python 02_chunk.py
 Our result:
 
 ```
-Başlık bazlı parça sayısı: 51      ← parts after heading split
-Ham chunk sayısı: 84               ← after size split
-Elenen kısa chunk: 13              ← all of them heading lines (printed in the "Elenenler" list)
-Nihai chunk sayısı: 71             ← final chunks
-En kısa: 107, en uzun: 998, ortalama: 618
+Başlık bazlı parça sayısı: 53      ← parts after heading split
+Ham chunk sayısı: 96               ← after size split
+Elenen kısa chunk: 8               ← too short to be useful (printed in the "Elenenler" list)
+Nihai chunk sayısı: 88             ← final chunks
+En kısa: 101, en uzun: 998, ortalama: 638
 ```
 
 Proof points: (1) the script's only input is `markdown/sau_yonetmelik.md`; (2) the longest
@@ -235,7 +249,7 @@ The vector database stores these vectors and can quickly find the closest ones.
 ```python
 # (a) Same chunking as Stage 2 (re-run inside this file so the script is standalone)
 
-# (b) Embedding: one call, 71 texts -> 71 vectors
+# (b) Embedding: one call, 88 texts -> 88 vectors
 embeddings = ollama.embed(model="qwen3-embedding", input=documents)["embeddings"]
 
 # (c) Ingestion into ChromaDB
@@ -267,9 +281,9 @@ python 03_ingest.py
 Our result:
 
 ```
-Chunk sayısı: 71                  ← same 71 as Stage 2  (proves 02 → 03 hand-over)
-Vektör sayısı: 71, boyut: 4096    ← one vector per chunk
-ChromaDB'ye yazılan kayıt: 71     ← all stored
+Chunk sayısı: 88                  ← same 88 as Stage 2  (proves 02 → 03 hand-over)
+Vektör sayısı: 88, boyut: 4096    ← one vector per chunk
+ChromaDB'ye yazılan kayıt: 88     ← all stored
 ```
 
 Look inside the database (inspection only, not part of the project code):
@@ -278,7 +292,7 @@ Look inside the database (inspection only, not part of the project code):
 python -c "import chromadb; c=chromadb.PersistentClient(path='chroma_db').get_collection('sau_yonetmelik'); r=c.get(limit=1, include=['documents','embeddings','metadatas']); print('count:', c.count()); print('metadata:', r['metadatas'][0]); print('text:', r['documents'][0][:150]); print('vector length:', len(r['embeddings'][0]))"
 ```
 
-This shows count 71, a real chunk, its metadata and a vector of length 4096.
+This shows count 88, a real chunk, its metadata and a vector of length 4096.
 
 ---
 
@@ -296,23 +310,56 @@ q_emb = ollama.embed(model="qwen3-embedding", input=question)["embeddings"][0]
 result = collection.query(query_embeddings=[q_emb], n_results=3)
 
 # 3) Build a prompt: rules + the 3 chunks (ranked) + the question
-# 4) LLM: Llama 3.2 answers with temperature 0.1 (low = less invention)
-ollama.chat(model="llama3.2", messages=[...], options={"temperature": 0.1})
+# 4) LLM: Llama 3.2 answers with temperature 0.1 (low = less invention),
+#    num_predict=400 (stops endless repetition), repeat_penalty=1.1, num_ctx=8192
+ollama.chat(model="llama3.2", messages=[...], options={...})
 ```
 
 Important design choices in the prompt (`generate()`):
 
 | Choice | Purpose |
 |---|---|
-| Chunks labelled `[Metin 1]`, `[Metin 2]`… ranked by relevance | Tells the small model which text is most relevant |
+| Chunks separated by `---`, ranked by relevance (first = most relevant) | Tells the small model which text is most relevant; no `[Metin n]` labels (the model started answering "Metin 24'de…") |
 | "Use only the directly related article" | Avoids mixing two articles that contain the same number (e.g. 3.00) |
 | "Copy numbers and conditions exactly" | Reduces wrong numbers |
-| "If not in the text, answer *Yönetmelikte bu bilgi bulunamadı*" | Prevents hallucination |
+| "If not in the text, answer only *Bilmiyorum: bu bilgi yönetmelikte bulunamadı.*" | Prevents hallucination; the code then skips the source list |
 | `temperature: 0.1` | More deterministic, less creative |
+| `num_predict: 400`, `repeat_penalty: 1.1` | Without them the model once repeated one sentence hundreds of times |
+| Reminder after the question: "if the concept is not in the texts, do not answer with a similar concept" | Reduces answers about a *similar* term |
 | `TOP_K = 3` | Enough context, not so much that the 3B model gets confused |
 
-**Proof that it works** – the script prints the retrieved chunks *before* the answer, so
-you can see that the answer is grounded in them:
+**Extra output (not required by the specification):** after the answer, the script prints
+a reference and a source list built by the code from the chunks that were retrieved:
+
+```
+Referans (cevabın en çok eşleştiği metin): MADDE 24
+
+--- Kaynaklar ---
+[1] MADDE 24 | Onur, yüksek onur öğrencileri ve yüzde ona giren öğrenciler
+    Dosya: pdfs/sau_yonetmelik.pdf | Parça: chunk_59 | Mesafe: 0.404
+```
+
+| Field | Where it comes from |
+|---|---|
+| `Referans` | The retrieved chunk that shares the most words with the answer (a heuristic; falls back to the closest chunk when the answer is very short) |
+| `MADDE n` | Regex on the chunk text. If the chunk starts in the middle of an article, the previous chunks are checked and it is shown as `MADDE n (devamı)` |
+| Title | `baslik` metadata stored in ChromaDB at ingestion |
+| `Parça` | ChromaDB id (`chunk_N`), the same numbering as in `03_ingest.py` |
+| `Mesafe` | Cosine distance from ChromaDB (smaller = closer) |
+
+**Term check (extra, deterministic).** Vector search maps a concept that is *not* in the
+document to the closest concept that is (e.g. "3 ders sınavı" → "tek ders sınavı"), and a small model then
+invents a definition. So if the question contains a *number + word* pattern (e.g. `3 ders`), the same pattern
+must appear in the retrieved texts (`3` = `üç`; `dört (4) yıllık` and `20 (yirmi) öğrenci` are accepted).
+If it does not, the LLM is not called and the answer is *Bilmiyorum*. This is a plain Python check
+(`terim_dogrula`), not a new technology.
+
+If the model answers *Bilmiyorum*, no sources are printed.
+If a step is missing, the scripts say which command to run first
+(`python 01_convert.py`, `python 03_ingest.py`, or `brew services start ollama`).
+
+**Proof that it works** – the answer is followed by the references, so you can see which
+chunks it is grounded in:
 
 ```bash
 python 04_query.py "Danışmanın görevleri nelerdir? a ve b maddelerini yaz"
@@ -327,13 +374,13 @@ python 04_query.py "Yemekhane saat kaçta açılır?"        # NOT in the regula
 
 | Hand-over | Claim | Evidence to show |
 |---|---|---|
-| **PDF → 01** | Docling reads the real PDF | `file pdfs/sau_yonetmelik.pdf` says *PDF document, 12 pages*; `01_convert.py` prints "Dönüştürme tamam" |
-| **01 → 02** | Chunker consumes Docling's Markdown | `ls -lh markdown/` shows the file; `02_chunk.py` reads exactly this path; output "51 → 84 → 71 chunks" |
-| **02 → 03** | Same chunks are vectorised | Both print **71 chunks**; 03 prints **71 vectors, 4096 dims**, **71 records** |
-| **03 → 04** | Query uses the stored vectors, no re-embedding of the document | `chroma_db/` folder exists; `04_query.py` only opens it (`PersistentClient` + `get_collection`); inspection one-liner shows count 71 |
-| **04 end-to-end** | The answer comes from the regulation | Printed "Getirilen chunk'lar" list contains the article that holds the answer |
+| **PDF → 01** | Docling reads the real PDF | `file pdfs/sau_yonetmelik.pdf` says *PDF document, 17 pages*; `01_convert.py` prints "Dönüştürme tamam" |
+| **01 → 02** | Chunker consumes Docling's Markdown | `ls -lh markdown/` shows the file; `02_chunk.py` reads exactly this path; output "53 → 96 → 88 chunks" |
+| **02 → 03** | Same chunks are vectorised | Both print **88 chunks**; 03 prints **88 vectors, 4096 dims**, **88 records** |
+| **03 → 04** | Query uses the stored vectors, no re-embedding of the document | `chroma_db/` folder exists; `04_query.py` only opens it (`PersistentClient` + `get_collection`); inspection one-liner shows count 88 |
+| **04 end-to-end** | The answer comes from the regulation | Printed `Referans` / `Kaynaklar` list contains the article that holds the answer |
 | **Same model on both sides** | Fair comparison of vectors | `grep EMBED_MODEL 03_ingest.py 04_query.py` → both `"qwen3-embedding"` |
-| **No hallucination** | Out-of-scope question is refused | "Yemekhane saat kaçta açılır?" → *Yönetmelikte bu bilgi bulunamadı.* |
+| **No hallucination** | Out-of-scope question is refused | "Yemekhane saat kaçta açılır?" and "5 ders sınavı nedir?" → *Bilmiyorum: bu bilgi yönetmelikte bulunamadı.* |
 
 **Suggested 5-minute live demo order**
 
@@ -341,21 +388,29 @@ python 04_query.py "Yemekhane saat kaçta açılır?"        # NOT in the regula
 2. `ls pdfs markdown chroma_db` – three artifacts of the pipeline.
 3. `head -30 markdown/sau_yonetmelik.md` – Docling's output.
 4. `python 02_chunk.py` – chunk statistics and sample chunks.
-5. `python 03_ingest.py` – 71 → 71 → 71.
+5. `python 03_ingest.py` – 88 → 88 → 88.
 6. `python 04_query.py "..."` with 2 in-scope questions and 1 out-of-scope question.
 
 ---
 
 ## 9. Test results
 
-| Question | Retrieval | Answer | Verdict |
+Tested on the 17-page *Uygulama Esasları* PDF (88 chunks), with Ollama, `llama3.2` and `qwen3-embedding` running locally.
+
+| Question | Retrieval / reference | Answer | Verdict |
 |---|---|---|---|
-| Danışmanın görevleri nelerdir? a ve b maddelerini yaz | Danışmanlık (MADDE 6) ranked 1st | Both (a) and (b) listed | ✅ |
-| Onur öğrencisi olmak için not ortalaması kaç olmalı? | MADDE 21 ranked 1st | 3.00–3.49 honour, ≥3.50 high honour | ✅ |
-| Mazeret sınavı kim tarafından düzenlenir? | MADDE 18 ranked 1st | "Senato tarafından düzenlenir." | ✅ |
-| Üst sınıftan ders almak için genel not ortalaması kaç olmalı? | "Kayıt yenileme ve derse yazılma" ranked 1st | "3.00 ve üzeri olmalı." | ✅ |
-| Yemekhane saat kaçta açılır? (not in the regulation) | Irrelevant articles (Yürürlük, Yürütme) | "Yönetmelikte bu bilgi bulunamadı." | ✅ no hallucination |
-| Mazeret sınavı nedir? (vague) | MADDE 18 ranked 1st | Shallow / imprecise | ⚠️ model limit |
+| Danışmanın görevleri nelerdir? | MADDE 6 ranked 1st (0.409) | Both (a) and (b) listed | ✅ |
+| Onur öğrencisi olmak için not ortalaması kaç olmalı? | MADDE 24 ranked 1st (0.404) | "3.00-3.49" | ✅ correct but short (omits ≥3.50 high honour) |
+| Tek ders sınavı nedir? | MADDE 34 ranked 1st (0.518) | Correct definition (once per study, GNO condition) | ✅ (after the generation options were added; before that the model repeated one sentence) |
+| Sakarya Üniversitesi mezun olma şartları nelerdir? | MADDE 35 ranked 3rd by distance; `Referans` = MADDE 35 | Items (1)–(5) of MADDE 35, matching the PDF | ✅ |
+| Yemekhane saat kaçta açılır? (not in the document) | – | "Bilmiyorum: bu bilgi yönetmelikte bulunamadı." | ✅ |
+| Burs başvurusu nasıl yapılır? (not in the document) | – | "Bilmiyorum…" | ✅ |
+| Bütünleme sınavı kaç gün sonra yapılır? (no duration in the document) | – | "Bilmiyorum…" | ✅ |
+| 5 ders sınavı nedir? (concept not in the document) | – | "Bilmiyorum…", LLM not called (term check) | ✅ |
+| Sakarya Üniversitesi rektörü kimdir? (name not in the document) | MADDE 44 ranked 1st | "Sakarya Üniversitesi Rektörü Sakarya Üniversitesi Rektörüdür." | ⚠️ circular, should have been *Bilmiyorum* |
+
+Before the term check was added, "3 ders sınavı nedir?" was answered with an invented definition
+("tek ders sınavının iki kez yapılması"), because the closest concept in the PDF is "tek ders sınavı" (MADDE 34).
 
 ## 10. Limitations (honest notes)
 
@@ -368,6 +423,21 @@ python 04_query.py "Yemekhane saat kaçta açılır?"        # NOT in the regula
 - **Tables** (grade table) are converted to Markdown tables and can show up as low-value chunks.
 - `03_ingest.py` repeats the chunking code of `02_chunk.py` so that it can run on its own.
   `02_chunk.py` is therefore used for inspecting/tuning the chunker.
+
+- **The source list shows what was retrieved, not what the model used.** `Referans` is a
+  heuristic (word overlap between the answer and the retrieved chunks). Distance alone is not a good
+  indicator: for the graduation question the right article (MADDE 35) was only third by distance.
+- **Small-model weaknesses are visible.** The answer to "Sakarya Üniversitesi rektörü kimdir?" is
+  circular; answers can be shorter than the article (e.g. only "3.00-3.49" for honour students).
+- **Article numbers come from a regex** on Docling's Markdown; because Docling sometimes
+  mis-marks headings, a title and an article number can occasionally disagree.
+- **No page numbers**: the Markdown conversion does not keep them; the article number is the reference.
+- **"Bilmiyorum" depends on the model, plus one deterministic check.** There is no distance threshold
+  (distances of valid and invalid questions overlap: 0.40–0.52 vs 0.55), and the term check only covers
+  *number + word* patterns such as "3 ders"; a made-up concept without a number can still be matched to a
+  similar real one.
+- **The PDF is "Uygulama Esasları"** (implementation principles) of the regulation; the scripts and
+  the prompt still call it "yönetmelik".
 
 ## 11. What is this project useful for?
 
@@ -383,7 +453,7 @@ python 04_query.py "Yemekhane saat kaçta açılır?"        # NOT in the regula
 ## 12. How this relates to Big Data (course context)
 
 Documents are **unstructured data**. The pipeline converts it to structured chunks,
-**high-dimensional vectors** (71 × 4096 numbers) and indexes them in a vector database (HNSW index)
+**high-dimensional vectors** (88 × 4096 numbers) and indexes them in a vector database (HNSW index)
 for fast similarity search. With thousands of PDFs the same stages (extract → chunk → embed →
 ingest) scale out, which is the typical big-data ingestion pattern: **extract – transform – load (ETL)**.
 
@@ -398,7 +468,9 @@ ingest) scale out, which is the typical big-data ingestion pattern: **extract �
 - [x] LLM model: **Llama 3.2**
 - [x] Pipeline = extraction → chunking → embedding → ingestion (upper row of Figure 1)
 - [x] Query → embedding → VectorDB → LLM → response (lower row of Figure 1)
+- [x] Python environment managed with **conda** (`rag-project`, Python 3.11, reproducible via `environment.yml`)
 - [x] No additional technology outside the specification
+- [ ] Extras beyond the specification (kept small, inside `04_query.py`): reference + sources under the answer, and "Bilmiyorum" when the answer is not in the regulation
 
 ## 14. Likely questions in class (short answers)
 
@@ -411,7 +483,7 @@ ingest) scale out, which is the typical big-data ingestion pattern: **extract �
 | Why cosine distance? | It compares direction (meaning), not length. |
 | Why is the vector size 4096? | It is the output dimension of the qwen3-embedding model pulled by Ollama. |
 | Does Llama see the whole PDF? | No, only the 3 most relevant chunks. |
-| What if the answer is not in the PDF? | The prompt forces "Yönetmelikte bu bilgi bulunamadı." |
+| What if the answer is not in the PDF? | The prompt forces "Bilmiyorum: bu bilgi yönetmelikte bulunamadı." |
 | Why is the database persistent? | Ingestion is done once; queries reuse it. |
 | What would you improve? | Bigger LLM, re-ranking, better table handling, answer with source article numbers. |
 
@@ -420,7 +492,9 @@ ingest) scale out, which is the typical big-data ingestion pattern: **extract �
 | Problem | Fix |
 |---|---|
 | `Failed to connect to Ollama` | `brew services start ollama`, then `curl http://localhost:11434` |
-| `ModuleNotFoundError` | `source venv/bin/activate` (terminal must show `(venv)`) |
+| `ModuleNotFoundError` | `conda activate rag-project` (prompt must show `(rag-project)`) |
 | `Collection ... does not exist` in 04 | Run `python 03_ingest.py` first |
 | First Docling run is slow | It downloads its models once; later runs are fast |
-| Wrong interpreter in IntelliJ | Select `rag-project/venv/bin/python` (Python 3.11) as SDK |
+| `conda: command not found` | Close and re-open the terminal after `conda init zsh` |
+| `CondaToSNonInteractiveError` | Run the two `conda tos accept ...` commands from Section 5 |
+| Wrong interpreter in IntelliJ | Project Structure → SDK → Conda Environment → existing `rag-project` |

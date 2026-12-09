@@ -129,6 +129,7 @@ if __name__ == "__main__":
         ids, docs, metas, dists = retrieve(q)
         eksik = terim_dogrula(q, docs)
         answer = NOT_FOUND if eksik else generate(q, docs).strip()
+
     except ConnectionError:
         sys.exit("HATA: Ollama kapalı. Önce çalıştırın: brew services start ollama")
 
